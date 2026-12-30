@@ -128,6 +128,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans',sans-serif;bac
 .type-btn.active.income{background:var(--ok-bg);color:var(--ok-text)}
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
 .form-group{display:flex;flex-direction:column;gap:5px}
+.date-field{position:relative}
+.date-field #f-date{width:100%;padding-right:38px}
+.date-field #date-picker,.date-field button{position:absolute;right:0;top:0;width:36px;height:100%;padding:0;border:0}
+.date-field #date-picker{opacity:0;pointer-events:none}
+.date-field button{background:transparent;color:inherit;cursor:pointer;display:grid;place-items:center}
 .form-group label{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .form-group input,.form-group select,.form-group textarea{padding:8px 10px;border:1px solid var(--border);border-radius:7px;font-size:13px;background:var(--card);font-family:inherit}
 .form-group input:focus,.form-group select:focus,.form-group textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(79,110,247,.1)}
@@ -367,8 +372,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans',sans-serif;bac
       <div class="type-toggle"><button id="btn-expense" class="type-btn active expense">支出</button><button id="btn-income" class="type-btn income">収入</button></div>
       <div class="form-grid">
         <div class="form-group"><label>名前 <span class="required">*</span></label><input type="text" id="f-name" placeholder="例：マクドナルド" maxlength="200" autocomplete="off"></div>
-        <div class="form-group"><label>日付 <span class="required">*</span></label><input type="date" id="f-date"></div>
-        <div class="form-group"><label>金額 <span class="required">*</span></label><input type="number" id="f-amount" placeholder="0" min="0" max="999999999" step="1"></div>
+        <div class="form-group"><label for="f-date">日付 <span class="required">*</span></label>
+          <div class="date-field">
+            <input type="text" inputmode="numeric" id="f-date" placeholder="YYYY/MM/DD" autocomplete="off">
+            <input type="date" id="date-picker" tabindex="-1" aria-label="カレンダー">
+            <button type="button" id="open-calendar" tabindex="-1" aria-label="カレンダーを開く" title="カレンダーを開く（Alt＋↓）">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6h12M5 1v4m6-4v4"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="form-group"><label for="f-amount">金額 <span class="required">*</span></label><input type="text" inputmode="numeric" id="f-amount" placeholder="0" autocomplete="off"></div>
         <div class="form-group"><label>カテゴリー <span class="required">*</span></label><select id="f-category"></select></div>
         <div class="form-group" id="f-payment-group"><label>支払い方法</label><select id="f-payment"><option value="未設定">未設定</option><option value="現金">現金</option><option value="クレジットカード">クレジットカード</option><option value="電子マネー">電子マネー</option><option value="口座振替">口座振替</option></select></div>
         <div class="form-group"><label>freeeステータス</label><select id="f-freee-status"><option value="未処理">未処理</option><option value="登録済み">登録済み</option><option value="登録不要">登録不要</option></select></div>
@@ -564,16 +577,53 @@ function renderList(){
 }
 
 // CRUD
+// 変換中の文字列は書き換えず、確定した全角数字と区切り記号だけを半角にする。
+const halfWidth=s=>s.replace(/[０-９／－，]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0));
+function parseTxDate(raw){
+  const s=halfWidth(raw).trim();
+  const parts=s.match(/^(\d{4})(\d{2})(\d{2})$/)||s.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if(!parts||parts[1]==='0000')return '';
+  const iso=parts[1]+'-'+parts[2].padStart(2,'0')+'-'+parts[3].padStart(2,'0');
+  return isValidDate(iso)&&new Date(iso).toISOString().slice(0,10)===iso?iso:'';
+}
+function parseTxAmount(raw){
+  const s=halfWidth(raw).trim();
+  return /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(s)?sanitizeAmt(s.replaceAll(',','')):NaN;
+}
+const dateField=$('f-date'),amountField=$('f-amount'),picker=$('date-picker');
+for(const field of [dateField,amountField]){
+  field.onfocus=()=>field.select();
+  field.addEventListener('compositionend',()=>{
+    const start=field.selectionStart,end=field.selectionEnd;
+    field.value=halfWidth(field.value);
+    field.setSelectionRange(start,end);
+  });
+}
+const displayDate=iso=>{dateField.value=iso.replaceAll('-','/')};
+dateField.onblur=()=>{
+  const iso=parseTxDate(dateField.value);
+  if(iso)displayDate(iso);
+};
+amountField.onblur=()=>{amountField.value=halfWidth(amountField.value).trim()};
+$('open-calendar').onclick=()=>{
+  picker.value=parseTxDate(dateField.value);
+  picker.showPicker();
+};
+dateField.onkeydown=e=>{
+  if(e.altKey&&e.key==='ArrowDown'&&!e.isComposing){e.preventDefault();$('open-calendar').click()}
+};
+picker.onchange=()=>displayDate(picker.value);
+
 function openNew(){
   S.editId=null;$('modal-title').textContent='新規登録';$('btn-delete').style.display='none';
-  $('f-date').value=today();$('f-name').value='';$('f-amount').value='';$('f-memo').value='';
+  displayDate(today());$('f-name').value='';$('f-amount').value='';$('f-memo').value='';
   $('f-freee-status').value='未処理';$('f-payment').value='未設定';setType('expense');showModal();
 }
 
 async function openEdit(id){
   const tx=S.all.find(t=>t.id===id);if(!tx)return;
   S.editId=id;$('modal-title').textContent='編集';$('btn-delete').style.display='inline-block';
-  $('f-name').value=tx.name||'';$('f-date').value=tx.date||today();$('f-amount').value=tx.amount||'';
+  $('f-name').value=tx.name||'';displayDate(tx.date||today());$('f-amount').value=tx.amount||'';
   $('f-memo').value=tx.memo||'';$('f-freee-status').value=tx.freeeStatus||'未処理';$('f-payment').value=tx.paymentMethod||'未設定';
   setType(tx.type||'expense');setTimeout(()=>$('f-category').value=tx.categoryId||'',60);showModal();
 }
@@ -587,13 +637,13 @@ const showModal=()=>{$('modal-overlay').style.display='flex';setTimeout(()=>$('f
 const hideModal=()=>$('modal-overlay').style.display='none';
 
 async function saveTx(){
-  const name=sanitizeStr($('f-name').value,200);const date=$('f-date').value;
-  const amount=sanitizeAmt($('f-amount').value);
+  const name=sanitizeStr($('f-name').value,200);const date=parseTxDate(dateField.value);
+  const amount=parseTxAmount(amountField.value);
   const categoryId=$('f-category').value;const categoryName=getCatName(categoryId);
   const memo=sanitizeStr($('f-memo').value,1000);
   if(!name){alert('名前を入力してください');return}
-  if(!isValidDate(date)){alert('日付を正しく入力してください');return}
-  if(!Number.isFinite(amount)||amount<=0){alert('金額を正しく入力してください（0〜999,999,999円）');return}
+  if(!date){alert('日付を正しく入力してください（例：20261230、2026/12/30）');dateField.focus();return}
+  if(!Number.isFinite(amount)||amount<=0){alert('金額は1〜999,999,999円の整数で入力してください');amountField.focus();return}
   if(!categoryId||!S.cats.find(c=>c.id===categoryId&&c.type===S.type)){alert('カテゴリーが不正です');return}
   const ps=$('f-payment').value;const validPm=['未設定','現金','クレジットカード','電子マネー','口座振替'];
   const validFs=['未処理','登録済み','登録不要'];
@@ -629,7 +679,7 @@ async function applyBulk(){
 function openDuplicate(id){
   const tx=S.all.find(t=>t.id===id);if(!tx)return;
   S.editId=null;$('modal-title').textContent='複製登録';$('btn-delete').style.display='none';
-  $('f-name').value=tx.name||'';$('f-date').value=tx.date||today();$('f-amount').value=tx.amount||'';
+  $('f-name').value=tx.name||'';displayDate(tx.date||today());$('f-amount').value=tx.amount||'';
   $('f-memo').value=tx.memo||'';$('f-freee-status').value=tx.freeeStatus||'未処理';$('f-payment').value=tx.paymentMethod||'未設定';
   setType(tx.type||'expense');setTimeout(()=>$('f-category').value=tx.categoryId||'',60);showModal();
 }
@@ -876,6 +926,7 @@ $('import-expense').onchange=async e=>{if(e.target.files[0]){await importFile(e.
 $('import-income').onchange=async e=>{if(e.target.files[0]){await importFile(e.target.files[0],'income',$('import-income-result'));e.target.value=''}};
 $('btn-export').onclick=exportCSV;
 document.addEventListener('keydown',e=>{
+  if(e.isComposing||e.keyCode===229)return;
   const modal=$('modal-overlay').style.display==='flex';
   if(e.ctrlKey&&!e.shiftKey&&e.key==='m'&&!modal){e.preventDefault();openNew();}
   if(e.ctrlKey&&e.key==='Enter'&&modal){e.preventDefault();saveTx();}
